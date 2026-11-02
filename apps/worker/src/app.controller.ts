@@ -5,6 +5,7 @@ import { ObjectStorageService } from './object-storage/object-storage.service.js
 import { ImageProcessingService } from './image-processing/image-processing.service.js';
 import { KafkaProducerService } from './kafka/kafka-producer/kafka-producer.service.js';
 import { JOBS_PROCESS_REQUESTED_TOPIC } from './kafka/kafka.constants.js';
+import { isJobProcessRequestedEvent } from './job-process-requested.validator.js';
 
 @Controller()
 export class AppController {
@@ -14,11 +15,38 @@ export class AppController {
     private readonly kafkaProducerService: KafkaProducerService,
   ) {}
   @EventPattern(JOBS_PROCESS_REQUESTED_TOPIC)
-  async handleJobProcessRequested(
-    @Payload() event: JobProcessRequestedEvent,
-  ): Promise<void> {
+  async handleJobProcessRequested(@Payload() payload: unknown): Promise<void> {
+    if (!isJobProcessRequestedEvent(payload)) {
+      console.error('[Worker] invalid jobs.process.requested event:', payload);
+
+      return;
+    }
+
+    const event = payload;
+
     try {
       console.log('[Worker] received job:', event.jobId);
+
+      const outputObjectKey = `jobs/${event.jobId}/output/processed.${event.outputFormat}`;
+
+      const existingOutputSize =
+        await this.objectStorageService.getObjectSizeIfExists(outputObjectKey);
+
+      if (existingOutputSize !== null) {
+        console.log('[Worker] output already exists, skipping processing:', {
+          jobId: event.jobId,
+          outputObjectKey,
+          outputSize: existingOutputSize,
+        });
+
+        this.kafkaProducerService.publishJobProcessCompleted({
+          jobId: event.jobId,
+          outputObjectKey,
+          outputSize: existingOutputSize,
+        });
+
+        return;
+      }
 
       const inputBuffer = await this.objectStorageService.getObject(
         event.inputObjectKey,
@@ -45,7 +73,7 @@ export class AppController {
         outputSize: outputBuffer.length,
       });
 
-      const outputObjectKey = `jobs/${event.jobId}/output/processed.${event.outputFormat}`;
+      // const outputObjectKey = `jobs/${event.jobId}/output/processed.${event.outputFormat}`;
 
       const uploadedOutputObjectKey = await this.objectStorageService.putObject(
         outputObjectKey,

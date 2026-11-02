@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
   GetObjectCommand,
+  HeadObjectCommand,
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
@@ -69,5 +70,24 @@ export class ObjectStorageService {
     await this.client.send(command);
 
     return key;
+  }
+
+  async getObjectSizeIfExists(key: string): Promise<number | null> {
+    try {
+      const command = new HeadObjectCommand({
+        Bucket: this.bucket,
+        Key: key,
+      });
+
+      const response = await this.client.send(command);
+
+      return response.ContentLength ?? null;
+    } catch (error) {
+      if (error instanceof Error && error.name === 'NotFound') {
+        return null;
+      }
+
+      throw error;
+    }
   }
 }
