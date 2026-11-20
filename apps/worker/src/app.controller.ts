@@ -24,30 +24,34 @@ export class AppController {
 
     const event = payload;
 
+    // try {
+    console.log('[Worker] received job:', event.jobId);
+
+    const outputObjectKey = `jobs/${event.jobId}/output/processed.${event.outputFormat}`;
+
+    const existingOutputSize =
+      await this.objectStorageService.getObjectSizeIfExists(outputObjectKey);
+
+    if (existingOutputSize !== null) {
+      console.log('[Worker] output already exists, skipping processing:', {
+        jobId: event.jobId,
+        outputObjectKey,
+        outputSize: existingOutputSize,
+      });
+
+      await this.kafkaProducerService.publishJobProcessCompleted({
+        jobId: event.jobId,
+        outputObjectKey,
+        outputSize: existingOutputSize,
+      });
+
+      return;
+    }
+
+    let uploadedOutputObjectKey: string;
+    let outputSize: number;
+
     try {
-      console.log('[Worker] received job:', event.jobId);
-
-      const outputObjectKey = `jobs/${event.jobId}/output/processed.${event.outputFormat}`;
-
-      const existingOutputSize =
-        await this.objectStorageService.getObjectSizeIfExists(outputObjectKey);
-
-      if (existingOutputSize !== null) {
-        console.log('[Worker] output already exists, skipping processing:', {
-          jobId: event.jobId,
-          outputObjectKey,
-          outputSize: existingOutputSize,
-        });
-
-        this.kafkaProducerService.publishJobProcessCompleted({
-          jobId: event.jobId,
-          outputObjectKey,
-          outputSize: existingOutputSize,
-        });
-
-        return;
-      }
-
       const inputBuffer = await this.objectStorageService.getObject(
         event.inputObjectKey,
       );
@@ -75,11 +79,13 @@ export class AppController {
 
       // const outputObjectKey = `jobs/${event.jobId}/output/processed.${event.outputFormat}`;
 
-      const uploadedOutputObjectKey = await this.objectStorageService.putObject(
+      uploadedOutputObjectKey = await this.objectStorageService.putObject(
         outputObjectKey,
         outputBuffer,
         `image/${event.outputFormat}`,
       );
+
+      outputSize = outputBuffer.length;
 
       console.log('[Worker] output uploaded:', {
         jobId: event.jobId,
@@ -87,11 +93,11 @@ export class AppController {
         size: outputBuffer.length,
       });
 
-      this.kafkaProducerService.publishJobProcessCompleted({
-        jobId: event.jobId,
-        outputObjectKey: uploadedOutputObjectKey,
-        outputSize: outputBuffer.length,
-      });
+      // await this.kafkaProducerService.publishJobProcessCompleted({
+      //   jobId: event.jobId,
+      //   outputObjectKey: uploadedOutputObjectKey,
+      //   outputSize: outputBuffer.length,
+      // });
     } catch (error) {
       const message =
         error instanceof Error ? error.message : 'Unknown processing error';
@@ -101,10 +107,17 @@ export class AppController {
         error: message,
       });
 
-      this.kafkaProducerService.publishJobProcessFailed({
+      await this.kafkaProducerService.publishJobProcessFailed({
         jobId: event.jobId,
         error: message,
       });
+      return;
     }
+
+    await this.kafkaProducerService.publishJobProcessCompleted({
+      jobId: event.jobId,
+      outputObjectKey: uploadedOutputObjectKey,
+      outputSize: outputSize,
+    });
   }
 }

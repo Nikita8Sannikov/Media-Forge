@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-
+import { lastValueFrom } from 'rxjs';
 import type { ClientKafkaProxy } from '@nestjs/microservices';
 
 import {
@@ -7,7 +7,10 @@ import {
   JOBS_PROCESS_FAILED_TOPIC,
   KAFKA_PRODUCER_CLIENT,
 } from '../kafka.constants.js';
-import { JobProcessCompletedEvent, JobProcessFailedEvent } from '@mediaforge/contracts';
+import {
+  JobProcessCompletedEvent,
+  JobProcessFailedEvent,
+} from '@mediaforge/contracts';
 
 @Injectable()
 export class KafkaProducerService {
@@ -16,11 +19,17 @@ export class KafkaProducerService {
     private readonly client: ClientKafkaProxy,
   ) {}
 
-  publishJobProcessCompleted(event: JobProcessCompletedEvent): void {
-    this.client.emit(JOBS_PROCESS_COMPLETED_TOPIC, event);
+  async publishJobProcessCompleted(
+    event: JobProcessCompletedEvent,
+  ): Promise<void> {
+    const observable = this.client.emit(JOBS_PROCESS_COMPLETED_TOPIC, event);
+
+    const promise = lastValueFrom(observable);
+
+    await promise;
   }
 
-  publishJobProcessFailed(event: JobProcessFailedEvent): void {
-    this.client.emit(JOBS_PROCESS_FAILED_TOPIC, event);
+  async publishJobProcessFailed(event: JobProcessFailedEvent): Promise<void> {
+    await lastValueFrom(this.client.emit(JOBS_PROCESS_FAILED_TOPIC, event));
   }
 }
