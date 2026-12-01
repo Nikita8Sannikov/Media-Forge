@@ -6,6 +6,7 @@ import { ImageProcessingService } from './image-processing/image-processing.serv
 import { KafkaProducerService } from './kafka/kafka-producer/kafka-producer.service.js';
 import { JOBS_PROCESS_REQUESTED_TOPIC } from './kafka/kafka.constants.js';
 import { isJobProcessRequestedEvent } from './job-process-requested.validator.js';
+import { isRetryableProcessingError } from './processing-error.utils.js';
 
 @Controller()
 export class AppController {
@@ -99,6 +100,15 @@ export class AppController {
       //   outputSize: outputBuffer.length,
       // });
     } catch (error) {
+      if (isRetryableProcessingError(error)) {
+        console.error('[Worker] retryable processing error:', {
+          jobId: event.jobId,
+          error: error instanceof Error ? error.message : error,
+        });
+
+        throw error;
+      }
+
       const message =
         error instanceof Error ? error.message : 'Unknown processing error';
 
