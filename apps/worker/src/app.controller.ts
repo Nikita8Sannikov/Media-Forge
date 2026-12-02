@@ -161,6 +161,13 @@ export class AppController {
           retryCount,
         });
 
+        await this.kafkaProducerService.publishJobProcessRequestedDlq({
+          originalEvent: event,
+          error: message,
+          retryCount,
+          failedAt: new Date().toISOString(),
+        });
+
         await this.kafkaProducerService.publishJobProcessFailed({
           jobId: event.jobId,
           error: message,

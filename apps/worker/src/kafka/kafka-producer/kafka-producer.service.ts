@@ -5,12 +5,14 @@ import type { ClientKafkaProxy } from '@nestjs/microservices';
 import {
   JOBS_PROCESS_COMPLETED_TOPIC,
   JOBS_PROCESS_FAILED_TOPIC,
+  JOBS_PROCESS_REQUESTED_DLQ_TOPIC,
   JOBS_PROCESS_REQUESTED_TOPIC,
   KAFKA_PRODUCER_CLIENT,
 } from '../kafka.constants.js';
 import {
   JobProcessCompletedEvent,
   JobProcessFailedEvent,
+  JobProcessRequestedDlqEvent,
   JobProcessRequestedEvent,
 } from '@mediaforge/contracts';
 
@@ -49,5 +51,13 @@ export class KafkaProducerService {
     const promise = lastValueFrom(observable);
 
     await promise;
+  }
+
+  async publishJobProcessRequestedDlq(
+    event: JobProcessRequestedDlqEvent,
+  ): Promise<void> {
+    await lastValueFrom(
+      this.client.emit(JOBS_PROCESS_REQUESTED_DLQ_TOPIC, event),
+    );
   }
 }

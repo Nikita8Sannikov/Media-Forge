@@ -21,3 +21,10 @@ export interface JobProcessFailedEvent {
   jobId: string;
   error: string;
 }
+
+export interface JobProcessRequestedDlqEvent {
+  originalEvent: JobProcessRequestedEvent;
+  error: string;
+  retryCount: number;
+  failedAt: string;
+}
