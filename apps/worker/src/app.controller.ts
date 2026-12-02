@@ -1,5 +1,10 @@
 import { Controller } from '@nestjs/common';
-import { EventPattern, Payload } from '@nestjs/microservices';
+import {
+  Ctx,
+  EventPattern,
+  KafkaContext,
+  Payload,
+} from '@nestjs/microservices';
 import type { JobProcessRequestedEvent } from '@mediaforge/contracts';
 import { ObjectStorageService } from './object-storage/object-storage.service.js';
 import { ImageProcessingService } from './image-processing/image-processing.service.js';
@@ -8,6 +13,8 @@ import { JOBS_PROCESS_REQUESTED_TOPIC } from './kafka/kafka.constants.js';
 import { isJobProcessRequestedEvent } from './job-process-requested.validator.js';
 import { isRetryableProcessingError } from './processing-error.utils.js';
 
+const MAX_PROCESSING_RETRIES = 3;
+
 @Controller()
 export class AppController {
   constructor(
@@ -15,8 +22,11 @@ export class AppController {
     private readonly imageProcessingService: ImageProcessingService,
     private readonly kafkaProducerService: KafkaProducerService,
   ) {}
-  @EventPattern(JOBS_PROCESS_REQUESTED_TOPIC)
-  async handleJobProcessRequested(@Payload() payload: unknown): Promise<void> {
+  @EventPattern<string>(JOBS_PROCESS_REQUESTED_TOPIC)
+  async handleJobProcessRequested(
+    @Payload() payload: unknown,
+    @Ctx() context: KafkaContext,
+  ): Promise<void> {
     if (!isJobProcessRequestedEvent(payload)) {
       console.error('[Worker] invalid jobs.process.requested event:', payload);
 
@@ -24,8 +34,32 @@ export class AppController {
     }
 
     const event = payload;
+    const kafkaMessage = context.getMessage();
 
-    // try {
+    console.log('[Worker] Kafka message info:', {
+      offset: kafkaMessage.offset,
+      partition: context.getPartition(),
+      headers: kafkaMessage.headers,
+    });
+
+    const retryHeader = kafkaMessage.headers?.['retry-count'];
+
+    console.log('[Worker] retry-count header:', retryHeader);
+
+    const retryCount =
+      retryHeader === undefined
+        ? 0
+        : Number(
+            Buffer.isBuffer(retryHeader) ? retryHeader.toString() : retryHeader,
+          );
+
+    console.log('[Worker] retry info:', {
+      jobId: event.jobId,
+      retryCount,
+      offset: kafkaMessage.offset,
+      partition: context.getPartition(),
+    });
+
     console.log('[Worker] received job:', event.jobId);
 
     const outputObjectKey = `jobs/${event.jobId}/output/processed.${event.outputFormat}`;
@@ -100,17 +134,43 @@ export class AppController {
       //   outputSize: outputBuffer.length,
       // });
     } catch (error) {
-      if (isRetryableProcessingError(error)) {
-        console.error('[Worker] retryable processing error:', {
-          jobId: event.jobId,
-          error: error instanceof Error ? error.message : error,
-        });
-
-        throw error;
-      }
-
       const message =
         error instanceof Error ? error.message : 'Unknown processing error';
+
+      if (isRetryableProcessingError(error)) {
+        if (retryCount < MAX_PROCESSING_RETRIES) {
+          const nextRetryCount = retryCount + 1;
+
+          console.error('[Worker] retryable processing error:', {
+            jobId: event.jobId,
+            error: error instanceof Error ? error.message : error,
+            nextRetryCount,
+            retryCount,
+          });
+
+          await this.kafkaProducerService.republishJobProcessRequested(
+            event,
+            nextRetryCount,
+          );
+          return;
+        }
+
+        console.error('[Worker] processing retry limit reached:', {
+          jobId: event.jobId,
+          error: message,
+          retryCount,
+        });
+
+        await this.kafkaProducerService.publishJobProcessFailed({
+          jobId: event.jobId,
+          error: message,
+        });
+
+        return;
+      }
+
+      // const message =
+      //   error instanceof Error ? error.message : 'Unknown processing error';
 
       console.error('[Worker] job processing failed:', {
         jobId: event.jobId,

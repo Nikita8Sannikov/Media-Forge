@@ -5,11 +5,13 @@ import type { ClientKafkaProxy } from '@nestjs/microservices';
 import {
   JOBS_PROCESS_COMPLETED_TOPIC,
   JOBS_PROCESS_FAILED_TOPIC,
+  JOBS_PROCESS_REQUESTED_TOPIC,
   KAFKA_PRODUCER_CLIENT,
 } from '../kafka.constants.js';
 import {
   JobProcessCompletedEvent,
   JobProcessFailedEvent,
+  JobProcessRequestedEvent,
 } from '@mediaforge/contracts';
 
 @Injectable()
@@ -31,5 +33,21 @@ export class KafkaProducerService {
 
   async publishJobProcessFailed(event: JobProcessFailedEvent): Promise<void> {
     await lastValueFrom(this.client.emit(JOBS_PROCESS_FAILED_TOPIC, event));
+  }
+
+  async republishJobProcessRequested(
+    event: JobProcessRequestedEvent,
+    retryCount: number,
+  ): Promise<void> {
+    const observable = this.client.emit(JOBS_PROCESS_REQUESTED_TOPIC, {
+      value: event,
+      headers: {
+        'retry-count': retryCount.toString(),
+      },
+    });
+
+    const promise = lastValueFrom(observable);
+
+    await promise;
   }
 }
